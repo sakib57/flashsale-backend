@@ -34,6 +34,35 @@ export class InventoryService {
     return null;
   }
 
+  async reserveWithIdempotency(
+    storeId: string,
+    variantId: string,
+    quantity: number,
+    idempotencyKey: string,
+    ttlSeconds = 600,
+  ): Promise<{
+    status: 'ok' | 'duplicate' | 'insufficient';
+    reservationId?: string;
+  }> {
+    const stockKey = `stock:${storeId}:${variantId}`;
+    const reservationId = randomUUID();
+    const reservationKey = `reservation:${reservationId}`;
+    const idemKey = `idem:order:${storeId}:${idempotencyKey}`;
+
+    const result = await this.redis.reserveStockIdempotent(
+      stockKey,
+      reservationKey,
+      idemKey,
+      String(quantity),
+      reservationId,
+      String(ttlSeconds),
+    );
+
+    if (result === 1) return { status: 'ok', reservationId };
+    if (result === 2) return { status: 'duplicate' };
+    return { status: 'insufficient' };
+  }
+
   /**
    * Release reservation, return stock
    */

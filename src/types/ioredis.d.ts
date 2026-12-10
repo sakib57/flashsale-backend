@@ -9,5 +9,13 @@ declare module 'ioredis' {
       reservationId: string,
       ttlSeconds: string,
     ): Promise<number>;
+    reserveStockIdempotent(
+      stockKey: string,
+      reservationKey: string,
+      idemKey: string,
+      quantity: string,
+      reservationId: string,
+      ttlSeconds: string,
+    ): Promise<number>;
   }
 }

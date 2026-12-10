@@ -8,6 +8,11 @@ const reserveStockLua = fs.readFileSync(
   'utf-8',
 );
 
+const reserveStockIdempotentLua = fs.readFileSync(
+  path.join(__dirname, 'scripts', 'reserve-stock-idempotent.lua'),
+  'utf-8',
+);
+
 @Global()
 @Module({
   providers: [
@@ -21,6 +26,11 @@ const reserveStockLua = fs.readFileSync(
         client.defineCommand('reserveStock', {
           numberOfKeys: 2,
           lua: reserveStockLua,
+        });
+
+        client.defineCommand('reserveStockIdempotent', {
+          numberOfKeys: 3,
+          lua: reserveStockIdempotentLua,
         });
 
         return client;

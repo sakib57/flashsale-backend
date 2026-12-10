@@ -17,4 +17,10 @@ export class OrderController {
   ) {
     return this.orderService.createOrder(body);
   }
+
+  // Checkout with queue
+  @Post('checkout')
+  async checkout(@Body() body: any) {
+    return this.orderService.checkout(body);
+  }
 }

@@ -6,6 +6,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { CatalogModule } from './catalog/catalog.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { OrderModule } from './order/order.module';
+import { RabbitMQModule } from './queue/rabbitmq.module';
+import { WaitroomModule } from './waitroom/waitroom.module';
 
 @Module({
   imports: [
@@ -26,6 +28,8 @@ import { OrderModule } from './order/order.module';
     CatalogModule,
     InventoryModule,
     OrderModule,
+    RabbitMQModule,
+    WaitroomModule,
   ],
   controllers: [AppController],
   providers: [AppService],
