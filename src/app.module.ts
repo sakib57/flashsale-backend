@@ -8,6 +8,7 @@ import { InventoryModule } from './inventory/inventory.module';
 import { OrderModule } from './order/order.module';
 import { RabbitMQModule } from './queue/rabbitmq.module';
 import { WaitroomModule } from './waitroom/waitroom.module';
+import { RoutingModule } from './routing/routing.module';
 
 @Module({
   imports: [
@@ -23,6 +24,13 @@ import { WaitroomModule } from './waitroom/waitroom.module';
         database: config.get('DATABASE_NAME'),
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: true, // development
+        extra: {
+          max: 150,
+          min: 10,
+          idleTimeoutMillis: 30000,
+          connectionTimeoutMillis: 5000,
+          statement_timeout: 5000,
+        },
       }),
     }),
     CatalogModule,
@@ -30,6 +38,7 @@ import { WaitroomModule } from './waitroom/waitroom.module';
     OrderModule,
     RabbitMQModule,
     WaitroomModule,
+    RoutingModule,
   ],
   controllers: [AppController],
   providers: [AppService],

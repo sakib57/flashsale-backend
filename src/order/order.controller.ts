@@ -1,9 +1,13 @@
-import { Controller, Post, Body } from '@nestjs/common';
+import { Controller, Post, Body, ForbiddenException } from '@nestjs/common';
 import { OrderService } from './order.service';
+import { WaitroomService } from 'src/waitroom/waitroom.service';
 
 @Controller('orders')
 export class OrderController {
-  constructor(private readonly orderService: OrderService) {}
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly waitroomService: WaitroomService,
+  ) {}
 
   //   Create order
   @Post()
@@ -21,6 +25,30 @@ export class OrderController {
   // Checkout with queue
   @Post('checkout')
   async checkout(@Body() body: any) {
-    return this.orderService.checkout(body);
+    const isFlashSale = await this.waitroomService.isFlashSaleActive(
+      body.storeId,
+    );
+    if (isFlashSale) {
+      if (!body.admissionToken) {
+        throw new ForbiddenException(
+          'Admission token required during flash sale',
+        );
+      }
+      const valid = await this.waitroomService.verifyToken(
+        body.storeId,
+        body.admissionToken,
+      );
+      if (!valid)
+        throw new ForbiddenException('Invalid or expired admission token');
+    }
+
+    const result = await this.orderService.checkout(body);
+    if (isFlashSale && body.admissionToken) {
+      await this.waitroomService.consumeToken(
+        body.storeId,
+        body.admissionToken,
+      );
+    }
+    return result;
   }
 }

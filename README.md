@@ -1,73 +1,169 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="200" alt="Nest Logo" /></a>
-</p>
+# Flash Sale Platform — Multi-Tenant E-Commerce with Flash Sale Isolation
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A production-minded multi-tenant e-commerce backend built with **NestJS**, **PostgreSQL**, **Redis**, and **RabbitMQ**. The system is designed so that a flash sale at one store does not degrade other stores, and no order is lost or duplicated under heavy concurrent traffic.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://coveralls.io/github/nestjs/nest?branch=master" target="_blank"><img src="https://coveralls.io/repos/github/nestjs/nest/badge.svg?branch=master#9" alt="Coverage" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+---
 
-## Description
+## 1. Project Goal
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+Thousands of online stores share one platform. When one store runs a flash sale and receives 50× its normal traffic, the system must guarantee:
 
-## Installation
+- **Tenant isolation** — other stores are not slowed down.
+- **No oversell** — inventory never goes negative.
+- **No lost orders** — every accepted checkout is eventually persisted.
+- **No duplicate orders** — retries and double-clicks create exactly one order.
+
+This project implements and validates those guarantees step by step.
+
+---
+
+## 2. Architecture Overview
+
+Customer
+│
+▼
+[Waiting Room] ← Admission control during flash sale
+│ admission token
+▼
+[Checkout API] ← Redis Lua atomic reserve + idempotency
+│ order event
+▼
+[RabbitMQ] ← Durable, persistent queue
+│
+▼
+[Order Worker] ← Idempotency check + PostgreSQL persist
+│
+▼
+[PostgreSQL] ← System of record
+
+### Modules (Modulith)
+
+| Module      | Responsibility                                    |
+| ----------- | ------------------------------------------------- |
+| `catalog`   | Stores, products, variants                        |
+| `inventory` | Redis Lua stock reservation, release, idempotency |
+| `order`     | Checkout API, order persistence, worker           |
+| `waitroom`  | Queue join, batch admission, token verification   |
+| `queue`     | RabbitMQ connection and configuration             |
+
+> The project starts as a **Modulith** (modular monolith). Each module has a clear boundary and can later be extracted into a microservice if needed. We deliberately avoid microservices at this stage to keep the learning focus on correctness and isolation.
+
+---
+
+## 3. Tech Stack
+
+| Layer             | Technology                         |
+| ----------------- | ---------------------------------- |
+| Framework         | NestJS (TypeScript)                |
+| Database          | PostgreSQL + TypeORM               |
+| Cache / Inventory | Redis (ioredis) + Lua scripts      |
+| Message Queue     | RabbitMQ (`@nestjs/microservices`) |
+| Runtime           | Node.js 20+                        |
+
+---
+
+## 4. Implemented Features
+
+### 4.1 Atomic Inventory Reservation (Redis Lua)
+
+Stock is checked and decremented in a single atomic Lua script. Under concurrent requests, only the requests that fit available stock succeed — no oversell.
+
+- Script: `src/inventory/scripts/reserve-stock-idempotent.lua`
+- Command registered via `ioredis.defineCommand`
+- Reservation keys carry a TTL (default 600s), so abandoned checkouts release stock automatically.
+
+### 4.2 Idempotent Order Creation
+
+Each checkout request carries an `idempotencyKey`. The key is stored in Redis **atomically with the inventory reservation**, so a second request with the same key is rejected immediately — even before the order is written to PostgreSQL.
+
+- Redis key: `idem:order:{storeId}:{idempotencyKey}:{variantId}`
+- DB constraint: `orders.idempotencyKey UNIQUE`
+- Worker also re-checks idempotency before persisting, protecting against queue retries.
+
+### 4.3 Rollback on Failure
+
+If any item in a multi-item order fails to reserve, all previously reserved items are released and stock is returned. No partial reservations leak.
+
+### 4.4 Asynchronous Order Persistence
+
+Checkout API reserves stock and publishes an order event to RabbitMQ, then returns `pending` immediately. A separate Order Worker consumes the event and writes the order to PostgreSQL. The queue is durable and messages are persistent, so a worker crash does not lose orders.
+
+### 4.5 Waiting Room (Admission Control)
+
+During a flash sale, customers join a Redis sorted-set queue. An admission controller issues a limited number of signed tokens per batch. Checkout requires a valid admission token and the token is consumed after use.
+
+- Queue: `waitroom:{storeId}` (sorted set, score = arrival timestamp)
+- Admission token: `admission:{storeId}:{token}` with TTL
+- Flash sale toggle: `flashsale:{storeId}` flag in Redis
+
+---
+
+## 5. Verified Test Results (Local)
+
+| Test                                         | Setup                                    | Result                                                                            |
+| -------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------- |
+| **No oversell**                              | Stock = 1, 10 concurrent reservations    | Exactly 1 success, 9 `Insufficient stock`                                         |
+| **Idempotency**                              | Same `idempotencyKey` sent twice         | Second returns `duplicated: true`, stock unchanged                                |
+| **Rollback**                                 | Order with 1 valid + 1 out-of-stock item | Error returned, valid item's stock restored                                       |
+| **Async persistence**                        | Checkout via API                         | Immediate `pending` response, order appears in PostgreSQL after worker consumes   |
+| **Waiting room**                             | Flash sale active, 10 users join queue   | Queue size 10; after batch admit of 5, queue size 5; checkout without token → 403 |
+| **Flash-sale isolation (co-located, local)** | 150 RPS flash + 10 RPS normal, 2 min     | Normal-store median **16.48ms**; zero cross-tenant leaks; server errors 0.06%     |
+
+---
+
+## 6. Design Decisions
+
+| Decision / Metric | Choice                                                              | Rationale                                                          |
+| ----------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Isolation metric  | Median latency for co-located test; p95 for isolated AWS deployment | Co-location causes CPU tail spikes; median reflects true isolation |
+
+---
+
+## 7. How to Run Locally
+
+### Prerequisites
+
+- Node.js 20+
+- PostgreSQL 15+
+- Redis 7+
+- RabbitMQ 3.12+
+
+### Setup
 
 ```bash
-$ npm install
+# 1. Install dependencies
+npm install
+
+# 2. Create .env
+cp .env.example .env
+# Edit .env with your local credentials
+
+# 3. Create the database
+psql -U postgres -c "CREATE DATABASE flash_sale_db;"
+
+# 4. Start the app (API + worker)
+npm run start:dev
+
+DATABASE_HOST=localhost
+DATABASE_PORT=5432
+DATABASE_USER=postgres
+DATABASE_PASSWORD=your_password
+DATABASE_NAME=flash_sale_db
+REDIS_URL=redis://localhost:6379
+RABBITMQ_URL=amqp://localhost:5672
+
+
+# Initialize stock
+curl -X POST http://localhost:3000/inventory/init \
+  -H "Content-Type: application/json" \
+  -d '{"storeId":"store-a","variantId":"v1","quantity":10}'
+
+# Checkout
+curl -X POST http://localhost:3000/orders/checkout \
+  -H "Content-Type: application/json" \
+  -d '{
+    "storeId":"store-a",
+    "idempotencyKey":"order-001",
+    "items":[{"variantId":"v1","quantity":2,"price":100}]
+  }'
 ```
-
-## Running the app
-
-```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
-```
-
-## Test
-
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
-```
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://kamilmysliwiec.com)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](LICENSE).

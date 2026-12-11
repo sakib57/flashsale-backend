@@ -3,10 +3,10 @@ import Redis from 'ioredis';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const reserveStockLua = fs.readFileSync(
-  path.join(__dirname, 'scripts', 'reserve-stock.lua'),
-  'utf-8',
-);
+// const reserveStockLua = fs.readFileSync(
+//   path.join(__dirname, 'scripts', 'reserve-stock.lua'),
+//   'utf-8',
+// );
 
 const reserveStockIdempotentLua = fs.readFileSync(
   path.join(__dirname, 'scripts', 'reserve-stock-idempotent.lua'),
@@ -21,18 +21,14 @@ const reserveStockIdempotentLua = fs.readFileSync(
       useFactory: () => {
         const client = new Redis(
           process.env.REDIS_URL || 'redis://localhost:6379',
+          {
+            maxRetriesPerRequest: 3,
+          },
         );
-
-        client.defineCommand('reserveStock', {
-          numberOfKeys: 2,
-          lua: reserveStockLua,
-        });
-
         client.defineCommand('reserveStockIdempotent', {
           numberOfKeys: 3,
           lua: reserveStockIdempotentLua,
         });
-
         return client;
       },
     },

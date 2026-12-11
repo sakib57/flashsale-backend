@@ -1,60 +1,108 @@
-version: '1.0'
+version: '3.8'
 
 services:
-  # PostgreSQL
-  postgres:
-    image: postgres:16-alpine
-    container_name: flashsale-postgres
-    restart: unless-stopped
+  # ===== Pod 1 =====
+  postgres-pod1:
+    image: postgres:15
     environment:
-      POSTGRES_USER: flashsale
-      POSTGRES_PASSWORD: 123456
-      POSTGRES_DB: flashsale_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: flash_sale_pod1
     ports:
-      - '5432:5432'
+      - '5433:5432'
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U flashsale -d flashsale_db']
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      - pgdata-pod1:/var/lib/postgresql/data
 
-  # Redis ক্যাশ
-  redis:
-    image: redis:7-alpine
-    container_name: flashsale-redis
-    restart: unless-stopped
+  redis-pod1:
+    image: redis:7
     ports:
       - '6379:6379'
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
-  # RabbitMQ
-  rabbitmq:
-    image: rabbitmq:3.13-management-alpine
-    container_name: flashsale-rabbitmq
-    restart: unless-stopped
+  app-pod1:
+    build: .
+    cpus: 2.0
+    mem_limit: 1g
     environment:
-      RABBITMQ_DEFAULT_USER: flashsale
-      RABBITMQ_DEFAULT_PASS: flashsale_pass
+      PORT: 3001
+      DATABASE_HOST: postgres-pod1
+      DATABASE_PORT: 5432
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: postgres
+      DATABASE_NAME: flash_sale_pod1
+      REDIS_URL: redis://redis-pod1:6379
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    ports:
+      - '3001:3001'
+    depends_on:
+      - postgres-pod1
+      - redis-pod1
+      - rabbitmq
+
+  # ===== Pod 2 =====
+  postgres-pod2:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: flash_sale_pod2
+    ports:
+      - '5434:5432'
+    volumes:
+      - pgdata-pod2:/var/lib/postgresql/data
+
+  redis-pod2:
+    image: redis:7
+    ports:
+      - '6380:6379'
+
+  app-pod2:
+    build: .
+    cpus: 2.0
+    mem_limit: 1g
+    environment:
+      PORT: 3002
+      DATABASE_HOST: postgres-pod2
+      DATABASE_PORT: 5432
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: postgres
+      DATABASE_NAME: flash_sale_pod2
+      REDIS_URL: redis://redis-pod2:6379
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    ports:
+      - '3002:3002'
+    depends_on:
+      - postgres-pod2
+      - redis-pod2
+      - rabbitmq
+
+  # ===== Shared RabbitMQ (For Demo) =====
+  rabbitmq:
+    image: rabbitmq:3-management
     ports:
       - '5672:5672'
       - '15672:15672'
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    healthcheck:
-      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
-      interval: 15s
-      timeout: 10s
-      retries: 5
+
+  # ===== Gateway =====
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    cpus: 0.5
+    mem_limit: 512m
+    ports:
+      - '3000:3000'
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    environment:
+      POD1_URL: http://app-pod1:3001
+      POD2_URL: http://app-pod2:3002
+    depends_on:
+      - app-pod1
+      - app-pod2
 
 volumes:
-  postgres_data:
-  redis_data:
-  rabbitmq_data:
+  pgdata-pod1:
+  pgdata-pod2:

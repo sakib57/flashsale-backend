@@ -2,6 +2,10 @@
 /dist
 /node_modules
 /build
+/gateway/node_modules
+/gateway/dist
+/gateway/build
+
 
 # Logs
 logs
