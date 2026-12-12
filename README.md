@@ -46,7 +46,7 @@ Customer
 | `waitroom`  | Queue join, batch admission, token verification   |
 | `queue`     | RabbitMQ connection and configuration             |
 
-> The project starts as a **Modulith** (modular monolith). Each module has a clear boundary and can later be extracted into a microservice if needed. We deliberately avoid microservices at this stage to keep the learning focus on correctness and isolation.
+> The project starts as a **Modulith** (modular monolith). Each module has a clear boundary and can later be extracted into a microservice if needed.
 
 ---
 

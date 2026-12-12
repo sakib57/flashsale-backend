@@ -1,9 +1,9 @@
 const express = require('express');
 const { createProxyMiddleware } = require('http-proxy-middleware');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
 const app = express();
 
-// storeId → Pod URL (docker-compose-service name)
 const storeToPod = {
   'store-flash': process.env.POD1_URL || 'http://localhost:3001',
   'store-a': process.env.POD1_URL || 'http://localhost:3001',
@@ -15,12 +15,35 @@ function resolveStoreId(req) {
   return req.headers['x-store-id'] || req.hostname.split('.')[0];
 }
 
+const tenantLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 3000,
+  keyGenerator: (req) => {
+    if (req.headers['x-store-id']) return req.headers['x-store-id'];
+    return ipKeyGenerator(req.ip);
+  },
+  handler: (req, res) => {
+    res.status(429).json({
+      error: 'Gateway rate limit exceeded',
+      storeId: req.headers['x-store-id'],
+    });
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use(tenantLimiter);
+
+// Proxy pre-build
 const proxies = {};
 for (const [storeId, podUrl] of Object.entries(storeToPod)) {
   proxies[storeId] = createProxyMiddleware({
     target: podUrl,
     changeOrigin: true,
+    proxyTimeout: 60000,
+    timeout: 60000,
     onError: (err, req, res) => {
+      console.error('Proxy error:', err.message, 'store:', storeId);
       res.status(502).json({ error: 'Pod unavailable', pod: podUrl });
     },
   });

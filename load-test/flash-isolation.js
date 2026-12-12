@@ -4,8 +4,7 @@ import { Counter, Trend, Rate } from 'k6/metrics';
 import { BASE_URL, FLASH_STORE, NORMAL_STORE } from './config.js';
 
 const normalStoreLatency = new Trend('normal_store_latency');
-const crossTenantLeaks = new Counter('cross_tenant_leaks');
-const flashOversell = new Counter('flash_oversell');
+const rateLimited = new Counter('rate_limited_429');
 
 const serverErrors = new Rate('server_errors');
 
@@ -31,7 +30,7 @@ export const options = {
       maxVUs: 50,
       exec: 'normalStoreTraffic',
     },
-    //     Scene 3: cross tanent lick test
+    // Scene 3: cross tanent leak test
     crossTenantProbe: {
       executor: 'constant-vus',
       vus: 2,
@@ -44,6 +43,7 @@ export const options = {
     'http_req_duration{scenario:normal}': ['med<200'],
     normal_store_latency: ['med<200'],
     server_errors: ['rate<0.01'],
+    rate_limited_429: ['count>0'],
   },
 };
 
@@ -95,6 +95,10 @@ export function flashSaleTraffic() {
     },
     tags: { scenario: 'flash' },
   });
+
+  if (res.status === 429) {
+    rateLimited.add(1);
+  }
 
   serverErrors.add(res.status >= 500);
 

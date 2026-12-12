@@ -1,6 +1,13 @@
-import { Controller, Post, Body, ForbiddenException } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  ForbiddenException,
+  UseGuards,
+} from '@nestjs/common';
 import { OrderService } from './order.service';
 import { WaitroomService } from 'src/waitroom/waitroom.service';
+import { TenantRateLimitGuard } from 'src/common/guards/tenant-rate-limit.guard';
 
 @Controller('orders')
 export class OrderController {
@@ -24,6 +31,7 @@ export class OrderController {
 
   // Checkout with queue
   @Post('checkout')
+  @UseGuards(TenantRateLimitGuard)
   async checkout(@Body() body: any) {
     const isFlashSale = await this.waitroomService.isFlashSaleActive(
       body.storeId,

@@ -3,11 +3,6 @@ import Redis from 'ioredis';
 import * as fs from 'fs';
 import * as path from 'path';
 
-// const reserveStockLua = fs.readFileSync(
-//   path.join(__dirname, 'scripts', 'reserve-stock.lua'),
-//   'utf-8',
-// );
-
 const reserveStockIdempotentLua = fs.readFileSync(
   path.join(__dirname, 'scripts', 'reserve-stock-idempotent.lua'),
   'utf-8',
